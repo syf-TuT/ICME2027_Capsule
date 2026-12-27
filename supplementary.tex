@@ -1,0 +1,1063 @@
+\documentclass[10pt,doubleanonymous]{ieeeconf}
+\input{common}
+\usepackage{float,listings,tcolorbox}
+\tcbuselibrary{breakable,skins}
+\definecolor{casetitle}{RGB}{62,62,62}
+\definecolor{caseframe}{RGB}{70,70,70}
+\definecolor{caseback}{RGB}{248,248,248}
+\definecolor{codeback}{RGB}{245,245,245}
+% =========================
+% Case-study box
+% =========================
+\newtcolorbox{trajectorybox}[1]{
+    enhanced,
+    breakable,
+    colback=caseback,
+    colframe=caseframe,
+    colbacktitle=casetitle,
+    coltitle=white,
+    title={#1},
+    fontupper=\small,
+    fonttitle=\small\bfseries,
+    boxrule=0.8pt,
+    arc=2.5pt,
+    outer arc=2.5pt,
+    left=5mm,
+    right=5mm,
+    top=3mm,
+    bottom=3mm,
+    before skip=6pt,
+    after skip=6pt,
+    titlerule=0pt,
+    toptitle=2mm,
+    bottomtitle=2mm,
+}
+
+% ============================================================
+% Code style
+% ============================================================
+\lstdefinestyle{casestyle}{
+    language=Python,
+    basicstyle=\ttfamily\scriptsize,
+    backgroundcolor=\color{codeback},
+    frame=single,
+    rulecolor=\color{gray!50},
+    framesep=3pt,
+    xleftmargin=2mm,
+    xrightmargin=2mm,
+    breaklines=true,
+    breakatwhitespace=false,
+    showstringspaces=false,
+    columns=fullflexible,
+    keepspaces=true,
+    aboveskip=3pt,
+    belowskip=4pt,
+}
+
+\title{Supplementary Material for \papertitle}
+\begin{document}
+\onecolumn
+\maketitle
+\bstctlcite{reviewstyle}
+\nolinenumbers
+\pagestyle{plain}
+\raggedbottom
+\renewcommand{\thefigure}{S\arabic{figure}}
+\renewcommand{\thetable}{S\arabic{table}}
+\renewcommand{\theequation}{S\arabic{equation}}
+\section{Execution Groups and Case Study}
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{figures/source-regions-editable.pdf}
+
+  \caption{\textbf{Effect-bounded grouping of a cube-stacking program.}
+  Eight source regions are partitioned into four execution groups. Dashed lines mark group boundaries after regions with \(\hat{\eta}_i=1\). The complete conditional in \(r_8\) remains within \(g_4\), while variables such as grasp and target remain available across groups through the persistent namespace. API names are simplified for illustration.}
+  \label{fig:execution-groups}
+\end{figure}
+\subsection{Case Study}
+\label{app:case_study}
+This case study documents a recorded \emph{Cube Stack} rollout of \capsule{}, including the initial program, an in-place patch, and a subsequently appended forward-recovery program. The original execution encountered a Python exception while computing the lifting target: an in-place update attempted to modify a read-only NumPy array before the lifting motion was issued. Since the failing group had not invoked an effectful API, the controller patched it locally without replaying the preceding grasp. The first placement then failed to meet the task-completion condition. The controller therefore continued from the changed physical scene by appending recovery code that refreshed both cube poses and dimensions, resampled the grasp, and recomputed the placement height. The recovery continuation completed the task successfully. We preserve the program snippets as recorded and distinguish executed groups from appended groups that remained unexecuted after success.
+
+\begin{trajectorybox}{Recorded Cube-Stacking Rollout: Local Patching and Forward Recovery}
+\textbf{Initial program and group-level execution.}
+Groups~1--9, concatenated in order, form the initially generated program. The replacement source for Group~6 is shown separately at Step~7. Steps~1--19 follow the order of the recorded controller actions.
+
+\smallskip
+\textbf{Step 1: Move to the home pose}
+
+\textbf{Controller action:} \texttt{run\_group(group\_1)}
+
+\begin{lstlisting}[style=casestyle]
+import numpy as np
+
+home_pose()
+\end{lstlisting}
+The import and the home-pose call form Group~1. Opening the gripper is a separate controller decision.
+
+\end{trajectorybox}
+\clearpage
+\begin{trajectorybox}{Initial grasp and local patch}
+\textbf{Step 2: Open the gripper}
+
+\textbf{Controller action:} \texttt{run\_group(group\_2)}
+
+\begin{lstlisting}[style=casestyle]
+open_gripper()
+\end{lstlisting}
+The gripper-opening call forms Group~2.
+
+\smallskip
+\textbf{Step 3: Query the target, sample a grasp, and approach}
+
+\textbf{Controller action:} \texttt{run\_group(group\_3)}
+
+\begin{lstlisting}[style=casestyle]
+green_pos, green_quat, green_bbox = get_object_pose(
+    "green cube",
+    return_bbox_extent=True,
+)
+
+placement_quat = np.array([0, 0, 1, 0])
+
+grasp_pos, grasp_quat = sample_grasp_pose("red cube")
+
+goto_pose(grasp_pos, grasp_quat, z_approach=0.1)
+\end{lstlisting}
+The target query, orientation construction, and grasp sampling remain with the first motion call in Group~3.
+
+\smallskip
+\textbf{Step 4: Move to the grasp pose}
+
+\textbf{Controller action:} \texttt{run\_group(group\_4)}
+
+\begin{lstlisting}[style=casestyle]
+goto_pose(grasp_pos, grasp_quat)
+\end{lstlisting}
+This second motion call is a separate effectful region and forms Group~4.
+
+\smallskip
+\textbf{Step 5: Close the gripper}
+
+\textbf{Controller action:} \texttt{run\_group(group\_5)}
+
+\begin{lstlisting}[style=casestyle]
+close_gripper()
+\end{lstlisting}
+The gripper-closing call forms Group~5. Control returns before the lifting group is attempted.
+
+\smallskip
+\textbf{Step 6: Attempt to lift the red cube}
+
+\textbf{Controller action:} \texttt{run\_group(group\_6)}
+
+\begin{lstlisting}[style=casestyle]
+lift_pos = grasp_pos
+lift_pos[2] += 0.1
+
+goto_pose(lift_pos, grasp_quat)
+\end{lstlisting}
+In the recorded execution, \texttt{grasp\_pos} was a read-only array.
+The in-place update raised \texttt{ValueError: assignment destination is read-only}
+before \texttt{goto\_pose} was reached. Thus, Group~6 had not issued a physical
+action and remained eligible for local patching.
+
+\smallskip
+\textbf{Step 7: Patch the failed lifting group}
+
+\textbf{Controller action:} \texttt{patch\_group(group\_6, source=...)}
+
+\begin{lstlisting}[style=casestyle]
+lift_pos = grasp_pos.copy()
+lift_pos[2] += 0.1
+
+goto_pose(lift_pos, grasp_quat)
+\end{lstlisting}
+Replacing \texttt{lift\_pos = grasp\_pos} with
+\texttt{lift\_pos = grasp\_pos.copy()} creates a writable array. The patch
+changes Group~6 only; it does not execute the replacement or replay Groups~1--5.
+
+\smallskip
+\textbf{Step 8: Execute the patched lifting group}
+
+\textbf{Controller action:} \texttt{run\_group(group\_6)}
+
+The patched Group~6 computes the lifting target and issues its motion call using the persistent namespace.
+
+\end{trajectorybox}
+\clearpage
+\begin{trajectorybox}{Placement and the decision to recover}
+\textbf{Step 9: Compute the original placement target and approach}
+
+\textbf{Controller action:} \texttt{run\_group(group\_7)}
+
+\begin{lstlisting}[style=casestyle]
+if green_bbox is not None:
+    green_height = green_bbox[2]
+    red_height = (
+        green_bbox[2]
+        if green_bbox is not None
+        else 0.05
+    )
+
+    placement_z = (
+        green_pos[2]
+        + green_height / 2
+        + red_height / 2
+    )
+else:
+    placement_z = green_pos[2] + 0.05
+
+placement_pos = np.array([
+    green_pos[0],
+    green_pos[1],
+    placement_z,
+])
+
+goto_pose(
+    placement_pos,
+    placement_quat,
+    z_approach=0.1,
+)
+\end{lstlisting}
+The full conditional remains in Group~7 with the placement-position construction and the first placement motion. The code reuses the target pose queried at Step~3 and uses the green-cube height as a proxy for the red-cube height. The listing preserves the originally generated code, including its redundant nested check.
+
+\smallskip
+\textbf{Step 10: Move to the original placement pose}
+
+\textbf{Controller action:} \texttt{run\_group(group\_8)}
+
+\begin{lstlisting}[style=casestyle]
+goto_pose(placement_pos, placement_quat)
+\end{lstlisting}
+
+\smallskip
+\textbf{Step 11: Release the red cube}
+
+\textbf{Controller action:} \texttt{run\_group(group\_9)}
+
+\begin{lstlisting}[style=casestyle]
+open_gripper()
+\end{lstlisting}
+The task feedback after this release reported \texttt{task\_completed=False}: the initial placement had not satisfied the success condition. Because the preceding groups had already issued effectful robot actions and changed the scene, the controller proceeded with forward recovery rather than patching or replaying those actions.
+
+\smallskip
+\textbf{Step 12: Append a forward recovery program}
+
+\textbf{Controller action:} \texttt{append\_recovery(source=...)}
+
+The appended source is the concatenation of Groups~10--18 shown below.
+Appending registers this source without executing it. The recovery code
+refreshes both cube poses and dimensions, resamples the grasp, and uses
+\texttt{red\_bbox[2]} when available to recompute the placement height.
+
+The appended recovery source is partitioned using the same
+effect-bounded grouping rules as the initial program
+(Effect-Bounded Execution Groups in the main paper), yielding Groups~10--18.
+Each group is executed by a separate \texttt{run\_group}
+decision; appending the source does not execute it.
+
+\end{trajectorybox}
+\clearpage
+\begin{trajectorybox}{Forward recovery from updated observations}
+\textbf{Step 13: Refresh the scene, resample a grasp, and approach}
+
+\textbf{Controller action:} \texttt{run\_group(group\_10)}
+
+\begin{lstlisting}[style=casestyle]
+import numpy as np
+
+green_pos, green_quat, green_bbox = get_object_pose(
+    "green cube",
+    return_bbox_extent=True,
+)
+
+red_pos, red_quat, red_bbox = get_object_pose(
+    "red cube",
+    return_bbox_extent=True,
+)
+
+print(f"Green cube position: {green_pos}")
+print(f"Red cube position: {red_pos}")
+print(f"Green bbox: {green_bbox}")
+
+grasp_pos, grasp_quat = sample_grasp_pose("red cube")
+print(f"Grasp pose: {grasp_pos}, {grasp_quat}")
+
+goto_pose(grasp_pos, grasp_quat, z_approach=0.1)
+\end{lstlisting}
+The fresh observation and grasp-preparation code belongs to Group~10; this group ends after its first robot motion.
+
+\smallskip
+\textbf{Step 14: Move to the refreshed grasp pose}
+
+\textbf{Controller action:} \texttt{run\_group(group\_11)}
+
+\begin{lstlisting}[style=casestyle]
+goto_pose(grasp_pos, grasp_quat)
+\end{lstlisting}
+
+\smallskip
+\textbf{Step 15: Close the gripper for the recovery grasp}
+
+\textbf{Controller action:} \texttt{run\_group(group\_12)}
+
+\begin{lstlisting}[style=casestyle]
+close_gripper()
+\end{lstlisting}
+
+\smallskip
+\textbf{Step 16: Lift the newly grasped cube}
+
+\textbf{Controller action:} \texttt{run\_group(group\_13)}
+
+\begin{lstlisting}[style=casestyle]
+lift_pos = grasp_pos.copy()
+lift_pos[2] += 0.1
+goto_pose(lift_pos, grasp_quat)
+\end{lstlisting}
+
+\end{trajectorybox}
+\clearpage
+\begin{trajectorybox}{Revised placement and task completion}
+\textbf{Step 17: Recompute the placement target and approach}
+
+\textbf{Controller action:} \texttt{run\_group(group\_14)}
+
+\begin{lstlisting}[style=casestyle]
+placement_quat = np.array([0, 0, 1, 0])
+
+if green_bbox is not None:
+    green_height = green_bbox[2]
+    red_height = (
+        green_bbox[2]
+        if red_bbox is None
+        else red_bbox[2]
+    )
+
+    placement_z = (
+        green_pos[2]
+        + green_height / 2
+        + red_height / 2
+    )
+else:
+    placement_z = green_pos[2] + 0.05
+
+placement_pos = np.array([
+    green_pos[0],
+    green_pos[1],
+    placement_z,
+])
+
+print(f"Placement position: {placement_pos}")
+
+goto_pose(
+    placement_pos,
+    placement_quat,
+    z_approach=0.1,
+)
+\end{lstlisting}
+Group~14 computes the revised target using the refreshed object state. The subsequent motion and release remain separate groups.
+
+\smallskip
+\textbf{Step 18: Move to the revised placement pose}
+
+\textbf{Controller action:} \texttt{run\_group(group\_15)}
+
+\begin{lstlisting}[style=casestyle]
+goto_pose(placement_pos, placement_quat)
+\end{lstlisting}
+
+\smallskip
+\textbf{Step 19: Release at the revised placement pose}
+
+\textbf{Controller action:} \texttt{run\_group(group\_16)}
+
+\begin{lstlisting}[style=casestyle]
+open_gripper()
+\end{lstlisting}
+The task feedback after this release reported \texttt{task\_completed=True}, confirming that the recovery placement satisfied the task-completion condition. The runtime terminated at this point without executing the remaining appended groups.
+
+\smallskip
+\textbf{Remaining appended groups (not executed after success).}
+The appended source also contained a retreat and a return to the home pose, scheduled as separate groups. Neither was executed because the task had already completed at Step~19.
+
+\textbf{Group 17: Retreat.}
+\begin{lstlisting}[style=casestyle]
+retreat_pos = placement_pos.copy()
+retreat_pos[2] += 0.1
+goto_pose(retreat_pos, placement_quat)
+\end{lstlisting}
+
+\textbf{Group 18: Return to the home pose.}
+\begin{lstlisting}[style=casestyle]
+home_pose()
+\end{lstlisting}
+
+\textbf{Controller-budget accounting.}
+The controller actions documented in Steps~1--19 comprise 17 \texttt{run\_group} decisions (counting both the failed and the patched execution of Group~6), one \texttt{patch\_group} decision, and one \texttt{append\_recovery} decision. Thus, the displayed sequence accounts for 19 of the 30 available controller steps. No additional \texttt{finish} decision is included: the runtime exits after the successful post-action feedback at Step~19. This accounting covers the documented control operations; controller decisions are distinct from individual robot API invocations and simulator steps.
+
+\end{trajectorybox}
+
+\clearpage
+\section{More Experimental Details}
+\subsection{More Details on Robosuite}
+
+Table~\ref{tab:robosuite_reward} reports the per-task average rewards under MT and \capsule{}. Tables~\ref{tab:robosuite_ablation_success} and~\ref{tab:robosuite_ablation_reward} report success rates and average rewards for the A1--A4 variants defined in the main text.
+\begin{table}[H]
+  \centering
+  \caption{
+    Average rewards across six Robosuite tasks. Higher rewards are shown in bold. Avg.\ denotes the unweighted mean over the six tasks.
+  }
+  \label{tab:robosuite_reward}
+
+  \begingroup
+  \footnotesize
+  \setlength{\tabcolsep}{3pt}
+  \renewcommand{\arraystretch}{1.0}
+
+  \begin{tabularx}{\textwidth}{
+    @{}l@{\hspace{10pt}}l
+    *{6}{>{\centering\arraybackslash}X}r@{}
+  }
+    \toprule
+    \multirow{2}{*}{Model}
+      & \multirow{2}{*}{Setting}
+      & \multicolumn{7}{c}{Average reward} \\
+    & & Lift & Stack & Restack & Wipe & 2A-L & 2A-H & Avg. \\
+    \midrule
+
+    & MT
+      & 0.950 & 0.533 & 0.004 & 0.956 & 0.158 & 0.062 & 0.444 \\
+    \rowcolor{gray!10}
+    \cellcolor{white}\multirow{-2}{*}{DeepSeek-V4-Flash}
+      & \capsule{}
+      & \textbf{0.977}
+      & \textbf{0.861}
+      & \textbf{0.277}
+      & \textbf{0.982}
+      & \textbf{0.414}
+      & \textbf{0.169}
+      & \textbf{0.613} \\
+    \addlinespace[1pt]
+
+    & MT
+      & 0.929 & 0.284 & 0.005 & 1.000 & 0.036 & 0.053 & 0.385 \\
+    \rowcolor{gray!10}
+    \cellcolor{white}\multirow{-2}{*}{Qwen3.7-Plus}
+      & \capsule{}
+      & \textbf{0.975}
+      & \textbf{0.862}
+      & \textbf{0.160}
+      & 1.000
+      & \textbf{0.123}
+      & \textbf{0.067}
+      & \textbf{0.531} \\
+    \addlinespace[1pt]
+
+    & MT
+      & 0.956 & 0.270 & 0.036 & 0.955 & 0.116 & 0.042 & 0.396 \\
+    \rowcolor{gray!10}
+    \cellcolor{white}\multirow{-2}{*}{Kimi-K2.5}
+      & \capsule{}
+      & \textbf{0.977}
+      & \textbf{0.466}
+      & \textbf{0.208}
+      & \textbf{0.971}
+      & \textbf{0.118}
+      & \textbf{0.059}
+      & \textbf{0.467} \\
+    \addlinespace[1pt]
+
+    & MT
+      & 0.976 & 0.481 & \textbf{0.206} & \textbf{1.000}
+      & 0.053 & 0.101 & 0.470 \\
+    \rowcolor{gray!10}
+    \cellcolor{white}\multirow{-2}{*}{GLM-4.7}
+      & \capsule{}
+      & \textbf{1.000}
+      & \textbf{0.500}
+      & 0.154
+      & 0.989
+      & \textbf{0.137}
+      & \textbf{0.124}
+      & \textbf{0.484} \\
+    \addlinespace[1pt]
+
+    & MT
+      & 0.855 & 0.404 & 0.013 & 0.510
+      & \textbf{0.096} & \textbf{0.117} & 0.333 \\
+    \rowcolor{gray!10}
+    \cellcolor{white}\multirow{-2}{*}{MiniMax-M2.5}
+      & \capsule{}
+      & \textbf{0.951}
+      & \textbf{0.449}
+      & \textbf{0.065}
+      & \textbf{0.753}
+      & 0.076
+      & 0.063
+      & \textbf{0.393} \\
+    \addlinespace[1pt]
+
+    & MT
+      & \textbf{0.975} & 0.460 & 0.116 & \textbf{0.814}
+      & \textbf{0.022} & \textbf{0.114} & 0.417 \\
+    \rowcolor{gray!10}
+    \cellcolor{white}\multirow{-2}{*}{MiniMax-M2.7}
+      & \capsule{}
+      & 0.974
+      & \textbf{0.765}
+      & \textbf{0.205}
+      & 0.782
+      & 0.016
+      & 0.048
+      & \textbf{0.465} \\
+    \addlinespace[1pt]
+
+    & MT
+      & 0.903 & 0.603 & 0.067 & 0.987
+      & \textbf{0.679} & 0.244 & 0.581 \\
+    \rowcolor{gray!10}
+    \cellcolor{white}\multirow{-2}{*}{Gemini-3.7-Flash}
+      & \capsule{}
+      & \textbf{1.000}
+      & \textbf{0.950}
+      & \textbf{0.379}
+      & \textbf{1.000}
+      & 0.650
+      & \textbf{0.476}
+      & \textbf{0.743} \\
+    \addlinespace[1pt]
+
+    & MT
+      & 0.904 & 0.454 & 0.105 & 0.620
+      & 0.225 & \textbf{0.087} & 0.399 \\
+    \rowcolor{gray!10}
+    \cellcolor{white}\multirow{-2}{*}{GPT-5.6-Terra}
+      & \capsule{}
+      & \textbf{0.950}
+      & \textbf{0.702}
+      & \textbf{0.508}
+      & \textbf{0.800}
+      & \textbf{0.407}
+      & 0.003
+      & \textbf{0.562} \\
+
+    \bottomrule
+  \end{tabularx}
+  \endgroup
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{
+Detailed Robosuite ablation success rates (\%).
+Notation: A1 (one-shot execution), A2 (recovery only), A3 (patching only), and A4 (full \capsule{}).
+Avg.\ is the unweighted mean over six tasks.
+}
+\label{tab:robosuite_ablation_success}
+\begingroup
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.0}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}llrrrrrrr@{}}
+\toprule
+Model & Variant & Lift & Stack & Restack & Wipe
+& \shortstack{Two-arm\\Lift}
+& \shortstack{Two-arm\\Handover} & Avg. \\
+\midrule
+
+DeepSeek-V4-Flash
+& A1 & 85 & 20 & 0 & 80 & 0 & 0 & 30.8 \\
+& A2 & 90 & 60 & 10 & 85 & 35 & 0 & 46.7 \\
+& A3 & 85 & 40 & 0 & 80 & 0 & 0 & 34.2 \\
+& A4 & 95 & 85 & 20 & 90 & 55 & 0 & 57.5 \\
+\addlinespace[2pt]
+
+Qwen3.7-Plus
+& A1 & 90 & 10 & 0 & 90 & 0 & 0 & 31.7 \\
+& A2 & 90 & 55 & 10 & 95 & 5 & 0 & 42.5 \\
+& A3 & 95 & 70 & 0 & 100 & 0 & 0 & 44.2 \\
+& A4 & 95 & 85 & 15 & 100 & 10 & 0 & 50.8 \\
+\addlinespace[2pt]
+
+Kimi-K2.5
+& A1 & 80 & 5 & 0 & 75 & 0 & 0 & 26.7 \\
+& A2 & 85 & 25 & 5 & 70 & 5 & 0 & 31.7 \\
+& A3 & 95 & 35 & 0 & 65 & 0 & 0 & 32.5 \\
+& A4 & 95 & 45 & 15 & 80 & 15 & 0 & 41.7 \\
+\addlinespace[2pt]
+
+GLM-4.7
+& A1 & 80 & 30 & 0 & 50 & 0 & 0 & 26.7 \\
+& A2 & 85 & 35 & 5 & 60 & 0 & 0 & 30.8 \\
+& A3 & 90 & 40 & 0 & 90 & 5 & 0 & 37.5 \\
+& A4 & 100 & 50 & 15 & 95 & 10 & 0 & 45.0 \\
+\addlinespace[2pt]
+
+MiniMax-M2.5
+& A1 & 35 & 20 & 0 & 0 & 0 & 0 & 9.2 \\
+& A2 & 45 & 25 & 0 & 5 & 0 & 0 & 12.5 \\
+& A3 & 60 & 20 & 0 & 15 & 5 & 0 & 16.7 \\
+& A4 & 90 & 40 & 5 & 55 & 5 & 0 & 32.5 \\
+\addlinespace[2pt]
+
+MiniMax-M2.7
+& A1 & 30 & 0 & 0 & 5 & 0 & 0 & 5.8 \\
+& A2 & 40 & 5 & 0 & 10 & 0 & 0 & 9.2 \\
+& A3 & 90 & 15 & 0 & 55 & 10 & 0 & 28.3 \\
+& A4 & 95 & 65 & 20 & 60 & 0 & 0 & 40.0 \\
+\addlinespace[2pt]
+
+Gemini-3.7-Flash
+& A1 & 80 & 60 & 0 & 95 & 30 & 20 & 47.5 \\
+& A2 & 85 & 65 & 5 & 95 & 40 & 25 & 52.5 \\
+& A3 & 90 & 70 & 0 & 100 & 0 & 40 & 50.0 \\
+& A4 & 100 & 95 & 35 & 100 & 65 & 45 & 73.3 \\
+\addlinespace[2pt]
+
+GPT-5.6-Terra
+& A1 & 85 & 50 & 0 & 30 & 25 & 0 & 31.7 \\
+& A2 & 90 & 55 & 5 & 40 & 30 & 0 & 36.7 \\
+& A3 & 85 & 20 & 0 & 75 & 5 & 0 & 30.8 \\
+& A4 & 95 & 70 & 50 & 80 & 45 & 0 & 56.7 \\
+
+\bottomrule
+\end{tabular*}
+\endgroup
+\end{table}
+
+\clearpage
+\begin{table}[H]
+\centering
+\caption{
+Detailed Robosuite ablation average rewards.
+Notation: A1 (one-shot execution), A2 (recovery only), A3 (patching only), and A4 (full \capsule{}).
+Avg.\ is the unweighted mean over the six tasks,
+computed from the displayed task-level values.
+}
+\label{tab:robosuite_ablation_reward}
+\begingroup
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.0}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}llrrrrrrr@{}}
+\toprule
+Model & Variant & Lift & Stack & Restack & Wipe
+& \shortstack{Two-arm\\Lift}
+& \shortstack{Two-arm\\Handover} & Avg. \\
+\midrule
+
+DeepSeek-V4-Flash
+& A1 & 0.923 & 0.202 & 0.002 & 0.947 & 0.077 & 0.006 & 0.360 \\
+& A2 & 0.951 & 0.618 & 0.165 & 0.958 & 0.287 & 0.098 & 0.513 \\
+& A3 & 0.929 & 0.404 & 0.002 & 0.955 & 0.032 & 0.034 & 0.393 \\
+& A4 & 0.977 & 0.861 & 0.277 & 0.982 & 0.414 & 0.169 & 0.613 \\
+\addlinespace[2pt]
+
+Qwen3.7-Plus
+& A1 & 0.954 & 0.154 & 0.010 & 0.969 & 0.026 & 0.043 & 0.359 \\
+& A2 & 0.960 & 0.568 & 0.128 & 0.982 & 0.071 & 0.056 & 0.461 \\
+& A3 & 0.975 & 0.703 & 0.007 & 1.000 & 0.037 & 0.050 & 0.462 \\
+& A4 & 0.975 & 0.862 & 0.160 & 1.000 & 0.123 & 0.067 & 0.531 \\
+\addlinespace[2pt]
+
+Kimi-K2.5
+& A1 & 0.904 & 0.228 & 0.040 & 0.890 & 0.075 & 0.157 & 0.382 \\
+& A2 & 0.938 & 0.301 & 0.087 & 0.872 & 0.069 & 0.142 & 0.402 \\
+& A3 & 0.976 & 0.362 & 0.016 & 0.876 & 0.031 & 0.151 & 0.402 \\
+& A4 & 0.977 & 0.466 & 0.208 & 0.971 & 0.118 & 0.059 & 0.467 \\
+\addlinespace[2pt]
+
+GLM-4.7
+& A1 & 0.903 & 0.304 & 0.008 & 0.911 & 0.033 & 0.109 & 0.378 \\
+& A2 & 0.941 & 0.352 & 0.051 & 0.936 & 0.047 & 0.114 & 0.407 \\
+& A3 & 0.974 & 0.401 & 0.007 & 0.975 & 0.053 & 0.032 & 0.407 \\
+& A4 & 1.000 & 0.500 & 0.154 & 0.989 & 0.137 & 0.124 & 0.484 \\
+\addlinespace[2pt]
+
+MiniMax-M2.5
+& A1 & 0.662 & 0.299 & 0.009 & 0.031 & 0.051 & 0.096 & 0.191 \\
+& A2 & 0.681 & 0.318 & 0.012 & 0.086 & 0.058 & 0.089 & 0.207 \\
+& A3 & 0.706 & 0.200 & 0.001 & 0.414 & 0.075 & 0.076 & 0.245 \\
+& A4 & 0.951 & 0.449 & 0.065 & 0.753 & 0.076 & 0.063 & 0.393 \\
+\addlinespace[2pt]
+
+MiniMax-M2.7
+& A1 & 0.650 & 0.007 & 0.007 & 0.131 & 0.043 & 0.093 & 0.155 \\
+& A2 & 0.687 & 0.054 & 0.009 & 0.218 & 0.049 & 0.081 & 0.183 \\
+& A3 & 0.952 & 0.155 & 0.011 & 0.987 & 0.116 & 0.057 & 0.380 \\
+& A4 & 0.974 & 0.765 & 0.205 & 0.782 & 0.016 & 0.048 & 0.465 \\
+\addlinespace[2pt]
+
+Gemini-3.7-Flash
+& A1 & 0.903 & 0.603 & 0.018 & 0.987 & 0.315 & 0.253 & 0.513 \\
+& A2 & 0.928 & 0.654 & 0.056 & 0.989 & 0.412 & 0.287 & 0.554 \\
+& A3 & 0.952 & 0.705 & 0.005 & 1.000 & 0.009 & 0.460 & 0.522 \\
+& A4 & 1.000 & 0.950 & 0.379 & 1.000 & 0.650 & 0.476 & 0.743 \\
+\addlinespace[2pt]
+
+GPT-5.6-Terra
+& A1 & 0.850 & 0.501 & 0.004 & 0.386 & 0.177 & 0.055 & 0.329 \\
+& A2 & 0.902 & 0.548 & 0.052 & 0.467 & 0.243 & 0.062 & 0.379 \\
+& A3 & 0.878 & 0.204 & 0.031 & 0.750 & 0.102 & 0.090 & 0.343 \\
+& A4 & 0.950 & 0.702 & 0.508 & 0.800 & 0.407 & 0.003 & 0.562 \\
+
+\bottomrule
+\end{tabular*}
+\endgroup
+\end{table}
+
+\subsection{More Details on LIBERO}
+
+\subsubsection{Ablation Results}
+
+Table~\ref{tab:libero-ablation-details} reports success rates for all eight model backbones under the four ablation configurations. Specifically, A1 executes the original generated program once without controller
+steps; A2 enables only \texttt{append\_recovery};
+A3 enables only \texttt{patch\_group};
+and A4 enables both operations.
+
+\begin{table}[H]
+    \centering
+    \footnotesize
+    \setlength{\tabcolsep}{3pt}
+    \renewcommand{\arraystretch}{1.12}
+    \caption{
+        Detailed LIBERO ablation results.
+        All entries are success rates (\%), evaluated over 100 trials per suite.
+    }
+    \label{tab:libero-ablation-details}
+    \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}l*{12}{r}@{}}
+        \toprule
+        \multirow{2}{*}{Model}
+        & \multicolumn{4}{c}{LIBERO-Object}
+        & \multicolumn{4}{c}{LIBERO-Spatial}
+        & \multicolumn{4}{c}{LIBERO-Goal} \\
+        \cmidrule(lr){2-5}
+        \cmidrule(lr){6-9}
+        \cmidrule(lr){10-13}
+        & A1 & A2 & A3 & A4
+        & A1 & A2 & A3 & A4
+        & A1 & A2 & A3 & A4 \\
+        \midrule
+        DeepSeek-V4-Flash
+        & 18 & 20 & 12 & 25
+        & 6 & 11 & 7 & 22
+        & 4 & 6 & 4 & 8 \\
+        Qwen3.7-Plus
+        & 0 & 4 & 9 & 11
+        & 0 & 3 & 5 & 7
+        & 0 & 2 & 2 & 4 \\
+        Kimi-K2.5
+        & 3 & 7 & 11 & 12
+        & 3 & 5 & 3 & 8
+        & 0 & 1 & 2 & 3 \\
+        GLM-4.7
+        & 13 & 17 & 21 & 22
+        & 7 & 10 & 4 & 14
+        & 5 & 5 & 6 & 6 \\
+        MiniMax-M2.5
+        & 2 & 8 & 11 & 15
+        & 1 & 4 & 4 & 9
+        & 0 & 3 & 4 & 8 \\
+        MiniMax-M2.7
+        & 10 & 13 & 12 & 16
+        & 5 & 9 & 6 & 13
+        & 2 & 3 & 4 & 5 \\
+        Gemini-3.7-Flash
+        & 19 & 28 & 29 & 39
+        & 2 & 12 & 3 & 30
+        & 15 & 20 & 9 & 30 \\
+        GPT-5.6-Terra
+        & 22 & 30 & 16 & 47
+        & 7 & 15 & 3 & 26
+        & 0 & 10 & 5 & 22 \\
+        \midrule
+        Suite mean
+        & 10.88 & 15.88 & 15.13 & 23.38
+        & 3.88 & 8.63 & 4.38 & 16.13
+        & 3.25 & 6.25 & 4.50 & 10.75 \\
+        \bottomrule
+    \end{tabular*}
+\end{table}
+
+\clearpage
+\subsection{Smaller-Scale Models}
+Table~\ref{tab:small_runtime} reports the per-task results for the three smaller-scale models.
+\begin{table}[H]
+\centering
+\caption{Success rates (\%) of MT and \capsule{} across six Robosuite tasks using three smaller-scale backbone models. Arrows show changes in average success rate relative to MT in percentage points.}
+\label{tab:small_runtime}
+\small
+\setlength{\tabcolsep}{3pt}
+  \begin{tabularx}{\textwidth}{
+    @{}l@{\hspace{10pt}}l
+    *{6}{>{\centering\arraybackslash}X}r@{}
+  }
+    \toprule
+
+    \multirow{2}{*}{Model}
+      & \multirow{2}{*}{Setting}
+      & \multicolumn{7}{c}{Success rate (\%)} \\
+
+    & & Lift & Stack & Restack & Wipe
+      & Arm Lift & Handover & Avg. \\
+
+    \midrule
+
+    % ---------------------------------------------------------
+    % Qwen2.5-Coder-7B
+    % ---------------------------------------------------------
+    & MT
+      & \textbf{35.0}
+      & \textbf{10.0}
+      & 0.0
+      & 15.0
+      & 0.0
+      & 0.0
+      & \textbf{10.0} \\
+
+    \rowcolor{gray!10}
+    \cellcolor{white}\multirow{-2}{*}{Qwen2.5-Coder-7B}
+      & \capsule{}
+      & 20.0
+      & 5.0
+      & 0.0
+      & \textbf{30.0}
+      & 0.0
+      & 0.0
+      & 9.2 \drop{0.8} \\
+
+    \addlinespace[3pt]
+
+    % ---------------------------------------------------------
+    % Qwen3-8B
+    % ---------------------------------------------------------
+    & MT
+      & 0.0
+      & \textbf{30.0}
+      & 0.0
+      & \textbf{15.0}
+      & 0.0
+      & 0.0
+      & 7.5 \\
+
+    \rowcolor{gray!10}
+    \cellcolor{white}\multirow{-2}{*}{Qwen3-8B}
+      & \capsule{}
+      & \textbf{65.0}
+      & 10.0
+      & 0.0
+      & 0.0
+      & 0.0
+      & 0.0
+      & \textbf{12.5} \gain{5.0} \\
+
+    \addlinespace[3pt]
+
+    % ---------------------------------------------------------
+    % Qwen3-30B-A3B
+    % ---------------------------------------------------------
+    & MT
+      & 15.0
+      & \textbf{25.0}
+      & \textbf{10.0}
+      & \textbf{55.0}
+      & 0.0
+      & 0.0
+      & 17.5 \\
+
+    \rowcolor{gray!10}
+    \cellcolor{white}\multirow{-2}{*}{Qwen3-30B-A3B}
+      & \capsule{}
+      & \textbf{55.0}
+      & 10.0
+      & 0.0
+      & 45.0
+      & 0.0
+      & 0.0
+      & \textbf{18.3} \gain{0.8} \\
+
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\section{Experimental Protocol}
+
+\subsection{Models}
+
+The main cross-benchmark study evaluates eight models:
+DeepSeek-V4-Flash,
+Qwen3.7-Plus,
+Kimi-K2.5,
+GLM-4.7,
+MiniMax-M2.5,
+MiniMax-M2.7,
+Gemini-3.7-Flash,
+and GPT-5.6-Terra.
+The small-model analysis additionally includes
+Qwen2.5-Coder-7B, Qwen3-8B, and Qwen3-30B-A3B,
+resulting in eleven models overall.
+
+For the main cross-benchmark evaluation, we set the temperature
+to 0.2 and limit generated outputs to 4096 tokens.
+The RL study uses the separate decoding configuration reported
+in Section~\ref{app:rl-config}.
+
+\subsection{Observation Access and Execution Budgets}
+
+We use non-privileged  perceptual observations for the Robosuite experiments
+and privileged perceptual observations for the LIBERO experiments. Within each benchmark, MT and \capsule{} are provided with the same
+observation access and environment APIs to ensure a fair comparison.
+Results are therefore compared within each benchmark under its
+respective observation setting.
+
+For MT, we allow at most five regeneration attempts after the initial
+program generation. For \capsule{}, we impose a budget of 30 runtime
+control steps, where each step corresponds to a control decision,
+such as executing a code group, inspecting execution feedback,
+or applying a repair.
+MT and \capsule{} use different interaction granularities:
+MT regenerates complete programs, whereas \capsule{} operates through
+finer-grained runtime decisions.
+The two methods are not matched in LLM calls or token consumption,
+and we do not conduct a matched-compute comparison.
+We additionally impose the same wall-clock timeout of
+$400\,\mathrm{s}$ per trial for both methods.
+A trial terminates when the task is completed, its method-specific
+budget is exhausted, or the timeout is reached.
+
+\subsection{RL Training and Evaluation Configuration}
+\label{app:rl-config}
+
+\paragraph{Training setup}
+We benchmark vanilla GRPO against CC-GRPO using Qwen2.5-Coder-7B-Instruct as the shared trainable program generator. During training, the agent interacts with privileged task APIs to verify execution status and facilitate controller intervention, whereas evaluation strictly relies on non-privileged perceptual APIs operating without runtime assistance. All experiments are conducted on a single NVIDIA A800 80GB GPU using the VeRL framework \cite{sheng2024hybridflow}. The detailed sampling hyperparameters and task-specific configurations are summarized in Table~\ref{tab:rl-config}.
+
+\clearpage
+\begin{table}[H]
+\centering
+\small
+\caption{Configuration of the RL experiments. Group counts represent cumulative totals per training method. The frozen runtime controller is used to
+generate verified repair trajectories for CC-GRPO
+and GRPO + BC, and is disabled during evaluation.}
+\label{tab:rl-config}
+\setlength{\tabcolsep}{4.5pt}
+\renewcommand{\arraystretch}{1.1}
+\begin{tabular}{@{}p{0.44\linewidth}ll@{}}
+\toprule
+Configuration & Cube Stack & Spill Wipe \\
+\midrule
+Program generator model
+  & \multicolumn{2}{c}{Qwen2.5-Coder-7B-Instruct} \\
+Controller model
+  & Qwen3.7-Plus & GLM-5 \\
+Training groups per method
+  & 32 & 48 \\
+Training scene seeds
+  & 32 & 48 \\
+Candidate programs per group ($G$)
+  & 8 & 8 \\
+Ordinary samples before critique
+  & 7 & 7 \\
+Maximum failed programs selected for repair
+  & 2 & 2 \\
+Repair trajectories per selected program
+  & 2 & 2 \\
+Program sampling temperature
+  & 0.7 & 0.7 \\
+Top-$p$
+  & 0.8 & 0.8 \\
+Top-$k$
+  & 20 & 20 \\
+Repetition penalty
+  & 1.1 & 1.1 \\
+Maximum generated tokens
+  & 4096 & 4096 \\
+Evaluation scene seeds
+  & 20 & 20 \\
+Evaluated rollouts per scene
+  & 4 & 4 \\
+Total evaluated programs per policy
+  & 80 & 80 \\
+Runtime Controller at evaluation
+  & Disabled & Disabled \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Parameter-efficient fine-tuning}
+For both Cube Stack and Spill Wipe, we fine-tune Qwen2.5-Coder-7B-Instruct via LoRA with rank $r=16$, scaling factor $\alpha=32$, and zero dropout. Adapters are attached to all linear projections across both the self-attention block (\texttt{q\_proj}, \texttt{k\_proj}, \texttt{v\_proj}, and \texttt{o\_proj}) and the feed-forward network (\texttt{gate\_proj}, \texttt{up\_proj}, and \texttt{down\_proj}). All pretrained base parameters and biases remain frozen throughout training, ensuring that only the LoRA adapters are updated. Vanilla GRPO and CC-GRPO share this exact adapter layout.
+
+We optimize the policy using AdamW with a constant learning rate of $10^{-5}$, momentum parameters $(\beta_1,\beta_2)=(0.9,0.999)$, and weight decay of $0.01$, without a learning-rate warmup schedule. When continuing across training stages, we restore both the adapter weights and the full optimizer state rather than reinitializing them. For KL divergence regularization, the reference policy $\pi_{\mathrm{ref}}$ is instantiated by disabling the LoRA adapter on the initial pretrained model. During evaluation, each policy activates its trained adapter, whereas the base-model baseline operates without adapters.
+
+\subsubsection{Optimization Objective}
+\label{app:rl-objective}
+
+\paragraph{Group advantage and policy loss formulation}
+Given a task specification prompt $x$, each training group contains $G=8$ candidate programs denoted by $\{y_i\}_{i=1}^{G}$. Let $R_i \in \{0, 1\}$ represent the binary task completion reward independently verified in simulation for candidate $i$. We define the empirical group baseline and sequence-level advantage as
+
+\begin{equation}
+    \bar{R} = \frac{1}{G}\sum_{j=1}^{G} R_j,
+    \qquad
+    A_i = R_i - \bar{R}.
+\end{equation}
+Every candidate in the group, including any verified guided revision, contributes equally to the baseline $\bar{R}$. We assign the scalar advantage $A_i$ uniformly to all valid response tokens in $y_i$ without dividing by the reward standard deviation. If all candidates in a group receive identical rewards, the advantages vanish identically to zero, and the corresponding actor updates along with KL regularization are skipped.
+
+For standard samples generated without guidance, let $p_{i,t} = \pi_\theta(y_{i,t} \mid x, y_{i,<t})$ and $p^{\mathrm{old}}_{i,t}$ denote the current and rollout token probabilities, respectively. Defining the importance ratio $\rho_{i,t} = p_{i,t} / p^{\mathrm{old}}_{i,t}$, the clipped surrogate objective with threshold $\epsilon = 0.2$ is given by $b_{i,t} = \max\left(-A_i\rho_{i,t}, -A_i\operatorname{clip}(\rho_{i,t}, 1-\epsilon, 1+\epsilon)\right)$. To preserve optimization stability, we apply dual clipping with parameter $c = 3.0$:
+\begin{equation}
+    \ell^{\mathrm{ord}}_{i,t}
+    =
+    \begin{cases}
+        \min\left(b_{i,t}, -c A_i\right), & A_i < 0, \\
+        b_{i,t}, & A_i \geq 0,
+    \end{cases}
+\end{equation}
+where the log-ratio $\log \rho_{i,t}$ is bounded within $[-20, 20]$ prior to exponentiation.
+
+For a guided candidate, the rollout policy samples $\hat{P}$ conditioned
+on the task, the failed program, and the controller's repair trace.
+During optimization, we score the selected tokens under the task prompt
+alone, using $p_{i,t}=\pi_\theta(y_{i,t}\mid x,y_{i,<t})$.
+Guided candidates are synthesized by incorporating critique feedback and interactive repair trajectories. However, their policy likelihoods are evaluated strictly under the original task prompt $x$ to reflect the autonomous deployment distribution. Following the Critique-GRPO formulation~\cite{zhang2025critique}, we shape the loss for guided tokens as
+\begin{equation}
+    \ell^{\mathrm{guide}}_{i,t}
+    =
+    -A_i \frac{p_{i,t}}{p_{i,t} + \gamma}
+    =
+    -A_i \operatorname{sigmoid}\left(\log p_{i,t} - \log \gamma\right),
+    \qquad \gamma = 0.1,
+\end{equation}
+which omits importance weighting and PPO clipping to accommodate the off-policy exploration mode. The constant $\gamma$ serves as a probability scale parameter within the sigmoid function rather than a temporal discount factor. Letting $g_{i,t} \in \{0, 1\}$ denote an indicator variable for response tokens originating from a guided candidate, the combined policy gradient loss is expressed as $\ell^{\mathrm{PG}}_{i,t} = (1 - g_{i,t}) \ell^{\mathrm{ord}}_{i,t} + g_{i,t} \ell^{\mathrm{guide}}_{i,t}$.
+
+To prevent catastrophic policy drift, we regularize the policy against the frozen reference model $p^{\mathrm{ref}}_{i,t} = \pi_{\mathrm{ref}}(y_{i,t} \mid x, y_{i,<t})$ using the low-variance KL divergence estimator in VeRL with coefficient $\beta = 10^{-3}$:
+\begin{equation}
+    d_{i,t} = \operatorname{clip}\left(\log p^{\mathrm{ref}}_{i,t} - \log p_{i,t}, -20, 20\right),
+    \qquad
+    k_{i,t} = \operatorname{clip}\left(\exp(d_{i,t}) - d_{i,t} - 1, -10, 10\right).
+\end{equation}
+This regularization applies uniformly across all valid tokens for both sample types, with the entropy bonus set to zero. Let $m_{i,t} \in \{0, 1\}$ denote the valid token mask and $T_i = \sum_t m_{i,t}$ be the sequence length. Using a micro-batch size of one program and an accumulation factor of $1/G$, the overall optimization objective averaged across valid groups is
+\begin{equation}
+    \mathcal{L}(\theta)
+    =
+    \frac{1}{G}
+    \sum_{i=1}^{G}
+    \frac{1}{T_i}
+    \sum_t m_{i,t}
+    \left[
+        \ell^{\mathrm{PG}}_{i,t}
+        + \beta k_{i,t}
+    \right].
+    \label{eq:cc-grpo-training-loss}
+\end{equation}
+Vanilla GRPO employs the identical objective structure by setting $g_{i,t} = 0$ across all eight ordinary candidates.
+
+\paragraph{Candidate generation and replay verification}
+Vanilla GRPO samples all eight candidate programs directly from the generator policy without intermediate controller involvement. In contrast, CC-GRPO initiates each group by collecting and executing seven ordinary programs. If any of these candidates fail during execution, the critique mechanism selects up to two failed programs for revision, exploring up to two repair trajectories per program. The first revised program that successfully completes an independent clean replay starting from the initial state is inserted as the eighth candidate. If all repair attempts fail or if no initial failures occur, an ordinary sample is generated to fill the final slot, ensuring that the seven initial samples remain unchanged. Crucially, online execution recovery during the repair phase does not qualify a candidate on its own. The entire revised script must pass an independent re-execution from scratch to receive a positive reward, guaranteeing that all training signals reflect true environmental outcomes rather than controller-assigned labels.
+
+\paragraph{Training schedule and evaluation protocol}
+We train policies for Cube Stack and Spill Wipe across two and three sequential stages of 16 groups, respectively. Checkpoint resumption restores policy weights, optimizer states, scheduler steps, and random number generator seeds. While both algorithms share identical scheduled group counts, they differ in effective gradient update steps and total simulation budget.
+
+During evaluation, each trained checkpoint generates four autonomous programs across 20 unseen evaluation scenes, yielding 80 total program executions under the decoding parameters in Table~\ref{tab:rl-config}. Each program is executed exactly once without critique feedback or controller intervention, utilizing matched scene seeds, generation seeds, and initial physical state configurations. The reported success rates represent the unweighted arithmetic mean over all 80 executions rather than a best-of-four selection or an evaluation across 80 distinct scene seeds.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+\end{document}

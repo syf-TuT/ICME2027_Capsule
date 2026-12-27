@@ -1,0 +1,32 @@
+% Shared by the review paper and its standalone supplement.
+\usepackage{booktabs,tabularx,multirow,colortbl,enumitem}
+% Preserve the template's blind mode and use ICME's required wording.
+\makeatletter
+\patchcmd{\ieeeconf@printanonymousauthors}{Anonymous submission}
+  {Anonymous ICME Submission}{}{\ClassError{ieeeconf}{Anonymous title block changed}{}}
+\makeatother
+\newcommand{\papertitle}{Capsule: Runtime Control and Hot Patching for Code-as-Policy Robotic Agents}
+\newcommand{\capsule}{\textsc{Capsule}}
+
+% ===== Table colors =====
+
+\definecolor{gainGreen}{RGB}{35,190,35}
+% Very light gray for Capsule rows
+\definecolor{capsulebg}{RGB}{246,246,246}
+
+% Gain / drop colors
+\definecolor{gaincolor}{RGB}{34,139,34}
+\definecolor{dropcolor}{RGB}{190,45,45}
+
+% ===== Gain / drop notation =====
+\newcommand{\gain}[1]{%
+  \,{\scriptsize\textcolor{gaincolor}{(+#1\,\ensuremath{\uparrow})}}%
+}
+
+\newcommand{\drop}[1]{%
+  \,{\scriptsize\textcolor{dropcolor}{(-#1\,\ensuremath{\downarrow})}}%
+}
+
+\newcommand{\gainonly}[1]{%
+  \textcolor{gaincolor}{+#1\,\ensuremath{\uparrow}}%
+}

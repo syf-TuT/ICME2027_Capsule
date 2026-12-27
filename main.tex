@@ -1,0 +1,349 @@
+\documentclass[10pt,doubleanonymous]{ieeeconf}
+\input{common}
+\title{\papertitle}
+\begin{document}
+\maketitle
+\bstctlcite{reviewstyle}
+\begin{abstract}
+Code-as-Policy (CaP) robotic agents generate executable programs to orchestrate perception, planning, and control for robotic manipulation. However, relying solely on rollout-level feedback makes it difficult to associate execution failures with the relevant code segments. We introduce \capsule{}, a runtime control layer for CaP agents that supports group-level execution and effect-aware program repair. \capsule{} partitions each program into source-local, effect-bounded execution groups and maintains a persistent namespace. It links execution traces and task feedback with the corresponding source regions to support inspection, local patching, and forward recovery. Across eight large language model backbones on Robosuite and LIBERO, \capsule{} outperforms the CaP-X multi-turn baseline, boosting macro-averaged success rates from 36.7\% to 49.7\% and 8.2\% to 16.8\%, respectively. Furthermore, we propose \capsule{}-Critique-GRPO (CC-GRPO), a post-training scheme that leverages execution-grounded repair trajectories to enhance standalone program generation. In a two-task study, CC-GRPO outperforms vanilla GRPO on Cube Stack and Spill Wipe.
+\end{abstract}
+
+\section{Introduction}
+
+Code-as-Policy (CaP) advances embodied control from selecting fixed action primitives toward generating executable programs that dynamically combine perception, geometric computation, motion planning, and control application programming interfaces (APIs) \cite{liang2023codeaspolicies}. By expressing robot policies as code, CaP provides an interpretable and debuggable interface between the reasoning of large language models (LLMs) and embodied execution. Benchmarks such as CaP-Bench \cite{fu2026capx} have formalized a systematic evaluation of this paradigm across diverse manipulation tasks. However, existing execution feedback is provided only at the coarse granularity of complete code blocks or full rollouts. Because a synthesized program heavily interleaves perception and computation with physical actions, such monolithic feedback often indicates that an execution failed without associating failures with the relevant code segments. More critically, by the time an execution failure is detected, preceding robot actions may have already changed the physical environment irreversibly. Although recent embodied agents increasingly leverage execution feedback for program refinement and continual improvement \cite{chen2026gap,lu2026aspire,xiao2026enpire,zhang2026playful,zhang2026bridging}, associating runtime feedback with actionable program segments while accounting for irreversible physical changes remains a challenge.
+
+To address this challenge, we introduce \capsule{}, an effect-aware runtime control layer that exposes execution feedback at a fine-grained program granularity while accounting for physical effects that have already occurred. As illustrated in Figure~\ref{fig:capsule-architecture}, \capsule{} partitions a generated CaP program into effect-bounded execution groups and incrementally associates runtime feedback with the corresponding source regions. Before the current group produces any physical effects, the runtime controller inspects intermediate results and locally patches the problematic group in place. We refer to this mechanism as \emph{hot patching}, an in-place program repair procedure that modifies code during an ongoing rollout while preserving the active runtime namespace, thereby allowing execution to continue from the current physical state without reinitializing the program or resetting the environment. Conversely, once an effectful primitive invocation has been recorded in the runtime trace, \capsule{} strictly avoids unsafe patching and replay behaviors, switching instead to forward recovery by synthesizing continuation code conditioned on the execution context and grounded in updated environment observations.
+Across eight backbone LLMs, compared with the CaP-X multi-turn baseline, \capsule{} improves average task success from 36.7\% to 49.7\% on Robosuite and from 8.2\% to 16.8\% on LIBERO. Ablation studies further show that both local patching and forward recovery contribute to these improvements.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/capsule.pdf}
+
+  \caption{\textbf{\capsule{} architecture overview.}
+  \capsule{} decomposes a synthesized CaP program into effect-bounded execution groups and dynamically associates runtime feedback with the corresponding source region. A persistent executor maintains computational state across groups. Before physical actions change the environment, the controller applies local patching to repair faulty code in place. After an effect-inducing group executes, \capsule{} enforces safe execution by switching to forward recovery, generating continuation code conditioned on fresh sensory feedback.}
+  \label{fig:capsule-architecture}
+\end{figure*}
+
+We also observe that \capsule{} yields limited or inconsistent runtime gains on smaller backbones such as Qwen3-8B. These limitations motivate us to investigate whether the rich repair trajectories collected by \capsule{} can guide online reinforcement learning to strengthen the base policy directly. Specifically, we propose Capsule-Critique-GRPO (CC-GRPO), a post-training scheme that integrates runtime execution critiques \cite{zhang2025critique} and structured correction traces into Group Relative Policy Optimization (GRPO) \cite{shao2024deepseekmath}.
+In an empirical study on two tasks, CC-GRPO substantially outperforms vanilla GRPO under standalone inference without any runtime intervention, improving task success rates from 17.5\% to 31.3\% on Cube Stack and from 16.3\% to 28.8\% on Spill Wipe.
+\section{Methods}
+\label{sec:methods}
+
+\subsection{Problem Formulation and Scope}
+\label{sec:formulation}
+
+Let $x$ denote a natural language task instruction, $\mathcal{E}$ the robotic environment, and $\mathcal{A}$ the set of public environment APIs exposed to generated programs. Given $x$, an LLM generates a CaP-style Python program $P$ that interacts with $\mathcal{E}$ through API calls in $\mathcal{A}$.
+
+We partition the public APIs $\mathcal{A}$ into two disjoint subsets: effectful APIs $\mathcal{A}_{\mathrm{eff}} \subseteq \mathcal{A}$ that actuate the robot or alter physical objects (such as trajectory execution, grasping, or gripper release), and observation APIs $\mathcal{A}_{\mathrm{obs}} \subseteq \mathcal{A}$ that query sensory observations, refresh scene states, or retrieve object poses without changing the physical environment. A source region is statically categorized as effectful if its statements or resolvable helper functions invoke primitives in $\mathcal{A}_{\mathrm{eff}}$, with physical effects verified at runtime through execution traces.
+
+At each step $t$, the persistent executor maintains a computational namespace $\Gamma_t$ and records execution evidence $e_t$, including return values, standard output streams, exception stacks, and traced API invocations. We use $s_t$ to denote the state of the physical environment when describing state transitions without assuming privileged access, keeping all observations available to \capsule{} strictly confined to standard benchmark interfaces.
+
+\subsection{Effect-Bounded Execution Groups}
+\label{sec:execution_groups}
+
+Statement-level runtime control can incur excessive runtime overhead and fragmented feedback, whereas executing an entire program as a single group makes it difficult to associate failures with the relevant code segments. To balance control overhead and feedback granularity, \capsule{} parses program $P$ into an ordered sequence of top-level source regions $(r_1, r_2, \dots, r_n)$ based on its abstract syntax tree (AST), and partitions them into \emph{effect-bounded execution groups}:
+\begin{equation}
+    \begin{aligned} G &= (g_1, g_2, \dots, g_m), \\
+    g_j &= (r_{a_j}, \dots, r_{b_j}),
+    \quad j=1,\ldots,m,\end{aligned}
+    \label{eq:groups}
+\end{equation}
+subject to the contiguous partition constraints:
+\begin{equation}
+    \begin{gathered}a_1=1,\quad
+    b_m=n,\quad
+    1\le a_j\le b_j\le n,\\
+    a_{j+1}=b_j+1
+    \quad (j=1,\ldots,m-1).\end{gathered}
+    \label{eq:group-boundaries}
+\end{equation}
+Each group $g_j$ serves as a unit of runtime execution and repair, with boundaries determined by program structure and potential physical effects. This construction requires neither predefined sub-goal annotations nor manually specified pre- and post-conditions.
+
+\noindent
+\textbf{Static Region Profiling.}
+For each source region $r_i$, \capsule{} extracts a static profile:
+\begin{equation}
+    \phi(r_i) = \left( \operatorname{span}_i, D_i, U_i, C_i, F_i, \hat{\eta}_i \right),
+    \label{eq:region_features}
+\end{equation}
+where $\operatorname{span}_i$ specifies the source code range, $D_i$ and $U_i$ are the sets of variables defined and used in the region, $C_i$ records statically resolved API calls, and $F_i$ captures the enclosing control-flow context. The indicator $\hat{\eta}_i \in \{0, 1\}$ conservatively marks whether the region may produce physical effects. Specifically, we set $\hat{\eta}_i=1$ if the region directly invokes an effectful robot API or transitively reaches one through user-defined helpers. Effect annotations are propagated along statically resolvable call paths, while unresolved call targets are conservatively treated as effectful.
+
+\noindent
+\textbf{Deterministic Boundary Construction.}
+Using these profiles, \capsule{} constructs the execution partition $G$ in a single pass over consecutive source regions and creates group boundaries following the three deterministic rules:
+
+\noindent
+\textbf{1. Effect boundary.}
+A partition boundary is inserted immediately after
+each region with $\hat{\eta}_i = 1$. Each
+active execution group therefore contains at most one marked effectful region before yielding control.
+\par
+\noindent
+\textbf{2. Control-flow atomicity.}
+Compound statements, including conditionals and
+loops, are preserved intact within a single execution group
+to maintain syntactic validity and control-flow integrity.
+\par
+\noindent
+\textbf{3. Dependency-aware closure.}
+Consecutive regions with
+($\hat{\eta}_i = 0$) are greedily fused with their downstream
+consumer regions without crossing effect boundaries.
+\par
+
+This grouping strategy constructs non-invasive metadata boundaries over the program AST rather than modifying statements or injecting runtime wrappers. Supplementary Fig.~S1 illustrates the above rules using a simplified cube-stacking
+program. Each execution group $g_j$ corresponds strictly to a contiguous slice of the original source text. This structural design inherently preserves the lossless source reconstruction property, satisfying $\operatorname{concat}(g_1.\mathtt{src}, \dots, g_m.\mathtt{src}) = P.\mathtt{src}$.
+
+\subsection{Capsule Runtime Execution}
+\label{sec:runtime}
+
+\capsule{} executes the groups defined in Section \ref{sec:execution_groups} within a persistent runtime that preserves program state across group boundaries. The generated code retains direct access to the benchmark primitives, such as \texttt{get\_object\_pose}, \texttt{goto\_pose}, and \texttt{open\_gripper}. This design preserves the native API surface provided by each benchmark, supporting both non-privileged perception in Robosuite and state-based primitives in LIBERO.
+
+\noindent
+\textbf{Runtime Control Interface.}
+At each execution step, the runtime exposes six discrete control operations to the high-level controller:
+\begin{itemize}[leftmargin=*, noitemsep, topsep=1pt]
+    \item \raggedright\texttt{run\_group}: Executes the next scheduled code group $g_j$.
+    \item \raggedright\texttt{patch\_group}: Modifies an execution group in place, provided that the source group has not yet produced physical effects.
+    \item \raggedright\texttt{inspect\_trace}: Retrieves structured execution evidence from recent primitive calls.
+    \item \raggedright\texttt{inspect\_variables}: Inspects selected variable states from the active runtime namespace.
+    \item \raggedright\texttt{append\_recovery}: Registers new recovery source blocks into the active program.
+    \item \raggedright\texttt{finish}: Ends the execution trial upon task completion or unrecoverable failure.
+\end{itemize}
+
+\noindent\textbf{Persistent Namespace and State Continuity.}
+\capsule{} executes all source groups within a shared, persistent Python namespace whose state transitions sequentially as $\Gamma_0 \rightarrow \Gamma_1 \rightarrow \dots \rightarrow \Gamma_t$. Intermediate variables computed by earlier groups, such as target object coordinates and grasp poses, remain available to subsequent groups. When errors occur, local modifications or appended recovery blocks update the active program $P_t$ while retaining previously computed valid representations, thereby avoiding repetitive perceptual queries or trajectory re-computations.
+
+\noindent
+\textbf{Interactive Control and Safe Recovery.}
+At each execution step, the controller receives the currently active code group, the execution status, and source-grounded feedback. When further diagnosis is required, it may invoke the inspection primitives \texttt{inspect\_trace} and \texttt{inspect\_variables} to examine execution errors, API outcomes, and intermediate values. Based on this evidence, the controller determines whether to continue execution or to propose a code modification. To prevent unsafe replay of physical actions, the runtime checks whether any effectful API invocation has been recorded for the target group. In-place modification via \texttt{patch\_group} is restricted to groups that have not executed primitives in $\mathcal{A}_{\mathrm{eff}}$. Once a group produces physical effects, subsequent corrections must be performed by invoking \texttt{append\_recovery} with new code blocks conditioned on updated sensory feedback. Appending recovery code registers the new logic into $P_t$ for explicit scheduling in subsequent steps.
+
+\noindent
+\textbf{Primitive Tracing and Source-Bound Feedback.}
+To correlate runtime failures with corresponding source locations, \capsule{} wraps public environment APIs with lightweight tracing decorators that record structured invocation tuples $(\mathtt{name}, \mathtt{args}, \mathtt{return}, \mathtt{error}, \mathtt{idx})$. Before executing a source group, \capsule{} records the current trace position as an execution checkpoint. When execution yields, only events recorded after this checkpoint are attributed to the active group, generating focused local diagnostic feedback rather than full-trajectory logs. The resulting feedback bundle integrates group identifiers, execution statuses, exception details, local outputs, and rewards.
+
+\subsection{Post-Training with Capsule Critiques}
+\label{sec:cc_grpo}
+
+While runtime intervention improves execution success, practical deployment benefits substantially from generating robust programs directly without online controller guidance. Inspired by critique-augmented exploration in reinforcement learning \cite{zhang2025critique}, we introduce \textsc{CC-GRPO}, an algorithm that extends GRPO \cite{shao2024deepseekmath} by using \capsule{} runtime repair experience to enhance standalone program synthesis.
+
+\noindent
+\textbf{Critique-Guided Group Construction.}
+Standard GRPO samples candidate programs purely from the unguided policy distribution, which often struggles to produce successful rollouts in sparse-reward environments with complex physical constraints. In contrast, \textsc{CC-GRPO} constructs each exploration group by pairing standard policy rollouts with repaired candidate programs. When an initial rollout fails during training, \capsule{} localizes the
+failure to specific source spans and execution trace events. A frozen
+controller uses this feedback to propose patches, which \capsule{}
+applies to obtain $P_T$. The rollout policy that generated the failed
+program then uses the verified repair trace, including the source of
+$P_T$, to sample the revised candidate $\hat{P}$. To prevent ungrounded critiques from distorting policy optimization, each repaired program must pass independent verification by executing from the initial state $s_0$, admitting only successful repaired rollouts into the optimization group.
+
+\noindent
+\textbf{Policy Optimization and Test-Time Standalone Generation.}
+We optimize the policy network using a dual-source objective over verified candidate groups: standard rollouts are optimized with a clipped surrogate policy-gradient loss, whereas actor-generated revisions are supervised through an advantage-weighted probability-shaping loss. Both components are evaluated strictly on the original task instruction $x$ without prepending critique tokens or execution histories, regularized by a Kullback-Leibler (KL) divergence penalty relative to reference policy $\pi_{\mathrm{ref}}$ (Supplementary Section~3.3.1). This training scheme allows the policy to internalize recovery patterns discovered during interactive execution, enabling the trained model to generate robust and executable CaP programs at test time without runtime intervention. For comparison, we also compare against a baseline that applies vanilla GRPO on ordinary rollouts with a separate behavior cloning (BC) loss on the same verified repair trajectories.
+
+\section{Experiments}
+
+\subsection{Experimental Setup}
+\noindent
+\textbf{Simulation Environments.}
+We conduct online closed-loop evaluations in Robosuite~\cite{zhu2020robosuite}
+and LIBERO~\cite{liu2023libero}. On Robosuite, we select six representative manipulation tasks, each evaluated across 20 matched random seeds. The agent interacts with the environment through a library of non-privileged,
+task-specific control APIs, where object localization, grasp pose estimation, and motion planning rely solely on raw RGB-D observations. For LIBERO, we evaluate three standard suites:
+\texttt{libero\_object}, \texttt{libero\_spatial}, and
+\texttt{libero\_goal}. Each suite comprises 10 tasks, and each task is evaluated across 10 official initial scene configurations, yielding 300 evaluation episodes per model (3 suites $\times$ 10 tasks $\times$ 10 initial states). In this benchmark, we evaluate the models using privileged APIs with direct access to simulator ground-truth states, thereby decoupling code generation and runtime recovery from perceptual and pose-estimation errors.
+
+\noindent
+\textbf{Models and Evaluation Protocol.}
+We evaluate eight backbone LLMs on both benchmarks. Each model is
+tested with \capsule{} and the CaP-X multi-turn (MT) baseline under matched task instructions, API access, simulator resets, evaluation horizons, and success predicates. This baseline does not represent the full CaP-Agent0 system. For MT, we allow at most five regeneration attempts after the initial program generation. For \capsule{}, we impose a budget of 30 runtime control steps, where each step corresponds to a control decision, such as executing a code group, inspecting execution feedback, or applying a repair. The two methods are not matched in LLM calls or token consumption, and we do not conduct a matched-compute comparison. We additionally impose the same wall-clock timeout of $400\,\mathrm{s}$ per trial for both methods. We adopt the environment-defined task success rate as the primary evaluation metric. For each model, we compute the unweighted macro-average success rate across tasks within each benchmark, and subsequently average the resulting scores across all eight backbones. For Robosuite, cumulative reward is reported only as a secondary internal metric, since reward formulations and execution horizons are not directly comparable across simulators.
+
+\subsection{Main Results}
+\subsubsection{Performance Comparison}
+Table~\ref{tab:success} reports the per-task success rates on the six
+\textsc{robosuite} tasks and three LIBERO suites with the CaP-X MT baseline and \capsule{}. The Robosuite tasks include \emph{Cube Lift}, \emph{Cube Stack}, \emph{Cube Restack}, \emph{Spill Wipe}, \emph{Two-Arm Lift} (2A-L), and \emph{Two-Arm Handover} (2A-H).
+\begin{table*}[t]
+\centering
+\caption{Task success rates (\%) on Robosuite and LIBERO. Avg.\ denotes the unweighted mean within each benchmark. Values in parentheses indicate absolute gains over CaP-X MT in percentage points.}
+\label{tab:success}
+\footnotesize
+\setlength{\tabcolsep}{2pt}
+\begin{tabularx}{\textwidth}{@{}ll*{6}{>{\raggedleft\arraybackslash}X}r*{3}{>{\raggedleft\arraybackslash}X}r@{}}
+\toprule
+\multirow{2}{*}{Model} & \multirow{2}{*}{Setting} & \multicolumn{7}{c}{Robosuite} & \multicolumn{4}{c}{LIBERO} \\
+\cmidrule(lr){3-9}\cmidrule(l){10-13}
+& & Lift & Stack & Restack & Wipe & 2A-L & 2A-H & Avg. & Object & Spatial & Goal & Avg. \\
+\midrule
+& MT & 90.0 & 55.0 & 0.0 & 85.0 & 15.0 & 0.0 & 40.8 & 19.0 & 8.0 & 6.0 & 11.0 \\
+\rowcolor{gray!10} \cellcolor{white}\multirow{-2}{*}{DeepSeek-V4-Flash} & \capsule{} & \textbf{95.0} & \textbf{85.0} & \textbf{20.0} & \textbf{90.0} & \textbf{55.0} & 0.0 & \textbf{57.5} \gain{16.7} & \textbf{25.0} & \textbf{22.0} & \textbf{8.0} & \textbf{18.3} \gain{7.3} \\
+\addlinespace[2pt]
+& MT & 85.0 & 20.0 & 0.0 & 100.0 & 0.0 & 0.0 & 34.2 & 8.0 & 5.0 & 2.0 & 5.0 \\
+\rowcolor{gray!10} \cellcolor{white}\multirow{-2}{*}{Qwen3.7-Plus} & \capsule{} & \textbf{95.0} & \textbf{85.0} & \textbf{15.0} & 100.0 & \textbf{10.0} & 0.0 & \textbf{50.8} \gain{16.7} & \textbf{11.0} & \textbf{7.0} & \textbf{4.0} & \textbf{7.3} \gain{2.3} \\
+\addlinespace[2pt]
+& MT & 90.0 & 25.0 & 0.0 & 80.0 & 10.0 & 0.0 & 34.2 & 3.0 & 4.0 & 4.0 & 3.7 \\
+\rowcolor{gray!10} \cellcolor{white}\multirow{-2}{*}{Kimi-K2.5} & \capsule{} & \textbf{95.0} & \textbf{45.0} & \textbf{15.0} & 80.0 & \textbf{15.0} & 0.0 & \textbf{41.7} \gain{7.5} & \textbf{12.0} & \textbf{8.0} & 3.0 & \textbf{7.7} \gain{4.0} \\
+\addlinespace[2pt]
+& MT & 95.0 & 25.0 & 10.0 & 100.0 & 0.0 & 0.0 & 38.3 & 13.0 & 7.0 & 5.0 & 8.3 \\
+\rowcolor{gray!10} \cellcolor{white}\multirow{-2}{*}{GLM-4.7} & \capsule{} & \textbf{100.0} & \textbf{50.0} & \textbf{15.0} & 95.0 & \textbf{10.0} & 0.0 & \textbf{45.0} \gain{6.7} & \textbf{22.0} & \textbf{14.0} & \textbf{6.0} & \textbf{14.0} \gain{5.7} \\
+\addlinespace[2pt]
+& MT & 70.0 & 40.0 & 0.0 & 10.0 & 5.0 & 0.0 & 20.8 & 10.0 & 3.0 & 0.0 & 4.3 \\
+\rowcolor{gray!10} \cellcolor{white}\multirow{-2}{*}{MiniMax-M2.5} & \capsule{} & \textbf{90.0} & 40.0 & \textbf{5.0} & \textbf{55.0} & 5.0 & 0.0 & \textbf{32.5} \gain{11.7} & \textbf{15.0} & \textbf{9.0} & \textbf{8.0} & \textbf{10.7} \gain{6.3} \\
+\addlinespace[2pt]
+& MT & 95.0 & 45.0 & 10.0 & 55.0 & 0.0 & 0.0 & 34.2 & 13.0 & 5.0 & 2.0 & 6.7 \\
+\rowcolor{gray!10} \cellcolor{white}\multirow{-2}{*}{MiniMax-M2.7} & \capsule{} & 95.0 & \textbf{65.0} & \textbf{20.0} & \textbf{60.0} & 0.0 & 0.0 & \textbf{40.0} \gain{5.8} & \textbf{16.0} & \textbf{13.0} & \textbf{5.0} & \textbf{11.3} \gain{4.7} \\
+\addlinespace[2pt]
+& MT & 80.0 & 60.0 & 5.0 & 95.0 & 65.0 & 20.0 & 54.2 & 23.0 & 2.0 & 21.0 & 15.3 \\
+\rowcolor{gray!10} \cellcolor{white}\multirow{-2}{*}{Gemini-3.7-Flash} & \capsule{} & \textbf{100.0} & \textbf{95.0} & \textbf{35.0} & \textbf{100.0} & 65.0 & \textbf{45.0} & \textbf{73.3} \gain{19.2} & \textbf{39.0} & \textbf{30.0} & \textbf{30.0} & \textbf{33.0} \gain{17.7} \\
+\addlinespace[2pt]
+& MT & 85.0 & 45.0 & 10.0 & 50.0 & 30.0 & 0.0 & 36.7 & 22.0 & 7.0 & 5.0 & 11.3 \\
+\rowcolor{gray!10} \cellcolor{white}\multirow{-2}{*}{GPT-5.6-Terra} & \capsule{} & \textbf{95.0} & \textbf{70.0} & \textbf{50.0} & \textbf{80.0} & \textbf{45.0} & 0.0 & \textbf{56.7} \gain{20.0} & \textbf{47.0} & \textbf{26.0} & \textbf{22.0} & \textbf{31.7} \gain{20.3} \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+Averaged across all the eight backbones, \capsule{} consistently improves the macro-average success rate on \textsc{robosuite} from 36.7\% to 49.7\% (+13.0 pp). A similar trend is observed on LIBERO, where the across-model average increases from 8.2\% to 16.8\% (+8.6 pp).
+
+Despite these overall gains, severe task-level bottlenecks remain. On LIBERO, the average success rate reaches 16.8\%, while on Robosuite, seven out of the eight backbones still fail entirely on 2A-H under \capsule{} (Table~\ref{tab:success}). Such failures reveal cases that runtime control cannot recover from, particularly when a task demands global structural replanning or bimanual coordination, or when irrecoverable prior actions leave no viable execution path under the available APIs.
+
+\subsubsection{Ablation Studies}
+To assess the contribution of each component in \capsule{},
+we systematically evaluate:
+
+\begin{itemize}[leftmargin=*,noitemsep]
+    \item \raggedright\textbf{A1}: One-shot execution of the original generated program without \capsule{} controller steps.
+
+    \item \raggedright\textbf{A2}: Recovery-only runtime control, with
+    \texttt{append\_recovery} enabled and
+    \texttt{patch\_group} disabled.
+
+    \item \raggedright\textbf{A3}: Patching-only runtime control, with
+    \texttt{patch\_group} enabled and
+    \texttt{append\_recovery} disabled.
+
+    \item \raggedright\textbf{A4}: Full \capsule{}, with both
+    \texttt{patch\_group} and \texttt{append\_recovery} enabled.
+\end{itemize}
+
+\begin{figure*}[t]
+    \centering
+
+    \includegraphics[width= \linewidth]{
+        figures/robosuite_libero_ablation_four_groups.pdf
+    }
+    \caption{
+        Component ablations of \capsule{} on Robosuite and LIBERO.
+        Success rates are averaged equally across eight model backbones
+        for (a) six Robosuite tasks and (b) three LIBERO suites.
+    }
+    \label{fig:component_ablation}
+\end{figure*}
+
+Figure~\ref{fig:component_ablation} compares the four configurations.
+Averaging equally over model backbones and tasks or suites,
+one-shot execution (A1) achieves success rates of 26.3\% on
+Robosuite and 6.0\% on LIBERO.
+Recovery-only control (A2) raises these rates to 32.8\% and 10.3\%,
+while patching-only control (A3) reaches 34.3\% and 8.0\%, respectively.
+Full \capsule{} (A4) further increases the rates to 49.7\% and 16.8\%.
+Adding forward recovery to the patching-only control (A3 to A4)
+improves success by 15.4 percentage points on Robosuite and
+8.8 percentage points on LIBERO;
+symmetrically, adding local patching to the recovery-only control
+(A2 to A4) yields gains of 16.9 and 6.5 percentage points.
+These complementary gains indicate that both components contribute
+substantially beyond either alone, particularly when execution must
+continue from a physical state already altered by earlier actions.
+Detailed per-task results are provided in Supplementary Tables~S2 and~S4.
+
+A representative \emph{Cube Stack} execution trace in the supplementary case study (Section~1.1) further illustrates how local patching and forward recovery complement each other within a single rollout.
+
+\subsection{Capsule-Critique-GRPO}
+
+\begin{table}[t]
+\centering
+\caption{Standalone success rates (\%) on Qwen2.5-Coder-7B without runtime control. Gains are in percentage points relative to the base model.}
+\label{tab:small_model_rl}
+\footnotesize
+\setlength{\tabcolsep}{2pt}
+\begin{tabularx}{\linewidth}{@{}l*{4}{>{\centering\arraybackslash}X}@{}}
+\toprule
+Method & Cube Stack & $\Delta$ (pp) & Spill Wipe & $\Delta$ (pp) \\
+\midrule
+
+Base (standalone)
+& 10.00
+& \textemdash
+& 13.75
+& \textemdash \\
+
+Vanilla GRPO
+& 17.50
+& \gainonly{7.50}
+& 16.25
+& \gainonly{2.50} \\
+
+GRPO + BC
+& 23.75
+& \gainonly{13.75}
+& 18.75
+& \gainonly{5.00} \\
+
+\rowcolor{gray!10}
+\textbf{CC-GRPO}
+& \textbf{31.25}
+& \gainonly{21.25}
+& \textbf{28.75}
+& \gainonly{15.00} \\
+
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Despite the overall effectiveness of runtime control, Supplementary Table~S5 reveals that \capsule{} does not consistently benefit smaller-scale models. On \emph{Cube Stack}, success rates drop from 10\% to 5\% for Qwen2.5-Coder-7B, from 30\% to 10\% for Qwen3-8B, and from 25\% to 10\% for Qwen3-30B-A3B. On \emph{Spill Wipe}, runtime control improves Qwen2.5-Coder-7B but degrades performance on the other two models. These observations suggest that runtime control alone may induce performance regressions on smaller-scale models, motivating us to investigate whether the same execution feedback could instead serve as a useful training signal during post-training.
+
+To test this hypothesis, we select \emph{Cube Stack} and \emph{Spill Wipe} as representative tasks, as they capture distinct manipulation challenges (object stacking versus surface wiping) and exhibit pronounced smaller-scale model regressions. We investigate whether \capsule{} critique can guide verified program revisions to improve standalone policy generation via reinforcement learning. Specifically, we benchmark the base Qwen2.5-Coder-7B model against vanilla GRPO and our CC-GRPO. During \textsc{CC-GRPO} training, the Qwen rollout policy samples an
+initial program $P_0$. If $P_0$ is selected for repair, a frozen
+controller proposes patches based on execution feedback. \capsule{}
+applies these patches to $P_0$ to obtain $P_T$ and replays $P_T$ from
+the initial environment state $s_0$. If this replay succeeds, the same
+Qwen policy receives $P_0$ and the full repair trace, including the
+source of $P_T$, and generates a complete program $\hat{P}$.
+We then reset the environment to $s_0$ and independently replay
+$\hat{P}$. The first actor-generated $\hat{P}$ that passes this second
+replay enters the training group as its eighth candidate.
+
+All models are evaluated without runtime assistance to isolate the gains in standalone code generation. Detailed training configurations, candidate verification, and evaluation protocols are provided in Supplementary Section~3.3.
+
+As shown in Table~\ref{tab:small_model_rl}, GRPO + BC improves over vanilla GRPO
+from 17.50\% to 23.75\% on \emph{Cube Stack}
+and from 16.25\% to 18.75\% on
+\emph{Spill Wipe}, indicating that verified
+repair trajectories provide useful direct
+supervision. CC-GRPO further achieves success rates of $31.25\%$ on \emph{Cube Stack} and $28.75\%$ on \emph{Spill Wipe}, exhibiting absolute improvements of 13.75\% and 12.50\% over vanilla GRPO, respectively. These substantial improvements demonstrate that critique-assisted post-training can improve standalone program generation on these tasks. However, since CC-GRPO is evaluated only on these tasks and without reintegration into the full \capsule{} framework, these gains do not establish improved runtime control or transfer to the remaining manipulation domains.
+
+\section{Related Work}
+
+\noindent
+\textbf{Embodied code generation and self-improvement.}
+Foundation frameworks such as CaP synthesize control flows by composing perception and planning APIs \cite{liang2023codeaspolicies}, while subsequent approaches integrate 3D geometric affordances through value maps \cite{huang2023voxposer} or relational keypoint constraints \cite{huang2024rekep}. To improve policy robustness, recent systems incorporate multi-turn execution feedback and synthesize reusable skill libraries \cite{fu2026capx}, or leverage historical interaction traces to refine program synthesis across successive trials \cite{chen2026gap,lu2026aspire,xiao2026enpire,zhang2026playful,zhang2026bridging}. These methods improve program quality by regenerating complete programs after each full rollout.
+
+\noindent
+\textbf{Execution feedback and runtime control.}
+In high-level task planning, systems leverage 3D scene-graph simulators or closed-loop world models to identify discrepancies and adjust subsequent subgoals \cite{rana2023sayplan,guo2024doremi,ju2026momagraph,zhang2026worldinworld,neary2025vlaps}. In programmatic reasoning, iterative self-correction paradigms such as Self-Debugging and Reflexion utilize execution errors and verbal critiques to regenerate candidate solutions \cite{chen2024selfdebug,zhang2023self,shinn2023reflexion}. However, existing methods typically perform coarse-grained, full-program regeneration without binding execution anomalies to specific source-code spans, and they fail to distinguish whether physical effects have already changed the physical environment.
+
+\noindent
+\textbf{Group-relative policy optimization and post-training.}
+GRPO eliminates the requirement for a separate critic network by computing advantage estimates across batches of sampled outputs \cite{shao2024deepseekmath,guo2025deepseekr1}, with subsequent variants improving optimization stability and sample efficiency \cite{yu2025dapo}. To bridge natural-language feedback and reinforcement learning, Critique-GRPO incorporates verbal critiques to guide candidate proposal generation while anchoring policy updates to verifiable task outcomes \cite{zhang2025critique}. Building upon this formulation, our proposed \textsc{CC-GRPO} uses the rollout policy to generate the final revision.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We presented \capsule{}, a runtime control layer for CaP agents that supports group-level execution and effect-aware program repair. Across eight backbone LLMs evaluated on Robosuite and LIBERO, \capsule{} consistently improves average task success rates over the CaP-X multi-turn baseline. Furthermore, we showed that the collected repair trajectories provide valuable supervision for post-training. \textsc{CC-GRPO} substantially improves standalone program generation over vanilla GRPO on two evaluated tasks without requiring \capsule{} at test time.
+While our current work focuses on code-level errors and execution failures, extending the framework with broader runtime monitors for perception errors, action-execution discrepancies, and task-constraint violations is a promising future direction. We also plan to investigate long-horizon real-world manipulation and the cross-task and cross-embodiment transferability of repair-derived supervision.
+
+\section*{AI Use Statement}
+Generative AI tools were used for language polishing, code editing, figure modification, and literature search. We did not use generative AI tools to generate synthetic datasets, formulate mathematical claims, or support qualitative and thematic data analysis.
+
+We reviewed all AI-assisted work, including inspecting the code and checking the figures and cited literature for correctness. We take responsibility for the final content of this work, including text, claims, and artifacts produced with the aid of generative AI.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+\end{document}
