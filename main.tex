@@ -325,7 +325,7 @@ from 17.50\% to 23.75\% on \emph{Cube Stack}
 and from 16.25\% to 18.75\% on
 \emph{Spill Wipe}, indicating that verified
 repair trajectories provide useful direct
-supervision. CC-GRPO achieves $31.25\%$ on \emph{Cube Stack} and $28.75\%$ on \emph{Spill Wipe}. The gains over vanilla GRPO are 13.75 and 12.50 percentage points, respectively. These gains in standalone program generation on two tasks do not establish improved runtime control or transfer to other tasks.
+supervision. CC-GRPO further achieves success rates of $31.25\%$ on \emph{Cube Stack} and $28.75\%$ on \emph{Spill Wipe}, exhibiting absolute improvements of 13.75\% and 12.50\% over vanilla GRPO, respectively. These substantial improvements demonstrate that critique-assisted post-training can improve standalone program generation on these tasks. However, since CC-GRPO is evaluated only on these tasks and without reintegration into the full \capsule{} framework, these gains do not establish improved runtime control or transfer to the remaining manipulation domains.
 
 \subsection{Real-Robot Evaluation}
 We extended the \emph{Cube Stack} comparison to a physical robot, evaluating the base model and its CC-GRPO checkpoint without \capsule{} at inference. The task was to place a purple cube on a stack of two cubes. In both trials shown in Fig.~\ref{fig:stack_real}, the robot grasped and lifted the purple cube. The base model succeeded in 1 of 10 trials (10\%) and the CC-GRPO model in 4 of 10 (40\%).
