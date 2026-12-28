@@ -1,3 +1,4 @@
+\RequirePackage[T1]{fontenc}
 \documentclass[10pt,doubleanonymous]{ieeeconf}
 \input{common}
 \title{\papertitle}
@@ -297,6 +298,13 @@ GRPO + BC
 \end{tabularx}
 \end{table}
 
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{figures/stack.pdf}
+    \caption{Real-robot \emph{Cube Stack} with the base model (top) and CC-GRPO (bottom). Insets show the magnified target and wrist camera views.}
+    \label{fig:stack_real}
+\end{figure}
+
 Despite the overall effectiveness of runtime control, Supplementary Table~S5 reveals that \capsule{} does not consistently benefit smaller-scale models. On \emph{Cube Stack}, success rates drop from 10\% to 5\% for Qwen2.5-Coder-7B, from 30\% to 10\% for Qwen3-8B, and from 25\% to 10\% for Qwen3-30B-A3B. On \emph{Spill Wipe}, runtime control improves Qwen2.5-Coder-7B but degrades performance on the other two models. These observations suggest that runtime control alone may induce performance regressions on smaller-scale models, motivating us to investigate whether the same execution feedback could instead serve as a useful training signal during post-training.
 
 To test this hypothesis, we select \emph{Cube Stack} and \emph{Spill Wipe} as representative tasks, as they capture distinct manipulation challenges (object stacking versus surface wiping) and exhibit pronounced smaller-scale model regressions. We investigate whether \capsule{} critique can guide verified program revisions to improve standalone policy generation via reinforcement learning. Specifically, we benchmark the base Qwen2.5-Coder-7B model against vanilla GRPO and our CC-GRPO. During \textsc{CC-GRPO} training, the Qwen rollout policy samples an
@@ -317,9 +325,10 @@ from 17.50\% to 23.75\% on \emph{Cube Stack}
 and from 16.25\% to 18.75\% on
 \emph{Spill Wipe}, indicating that verified
 repair trajectories provide useful direct
-supervision. CC-GRPO further achieves success rates of $31.25\%$ on \emph{Cube Stack} and $28.75\%$ on \emph{Spill Wipe}, exhibiting absolute improvements of 13.75\% and 12.50\% over vanilla GRPO, respectively. These substantial improvements demonstrate that critique-assisted post-training can improve standalone program generation on these tasks. However, since CC-GRPO is evaluated only on these tasks and without reintegration into the full \capsule{} framework, these gains do not establish improved runtime control or transfer to the remaining manipulation domains.
+supervision. CC-GRPO achieves $31.25\%$ on \emph{Cube Stack} and $28.75\%$ on \emph{Spill Wipe}. The gains over vanilla GRPO are 13.75 and 12.50 percentage points, respectively. These gains in standalone program generation on two tasks do not establish improved runtime control or transfer to other tasks.
 
-Together, these results highlight the complementary roles of execution feedback in guiding runtime repair and improving standalone code generation through post-training.
+\subsection{Real-Robot Evaluation}
+We extended the \emph{Cube Stack} comparison to a physical robot, evaluating the base model and its CC-GRPO checkpoint without \capsule{} at inference. The task was to place a purple cube on a stack of two cubes. In both trials shown in Fig.~\ref{fig:stack_real}, the robot grasped and lifted the purple cube. The base model succeeded in 1 of 10 trials (10\%) and the CC-GRPO model in 4 of 10 (40\%).
 
 \section{Related Work}
 
