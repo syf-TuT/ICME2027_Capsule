@@ -1,3 +1,4 @@
+\RequirePackage[T1]{fontenc}
 \documentclass[10pt,doubleanonymous]{ieeeconf}
 \input{common}
 \usepackage{float,listings,tcolorbox}
@@ -58,7 +59,6 @@
 \begin{document}
 \onecolumn
 \maketitle
-\bstctlcite{reviewstyle}
 \nolinenumbers
 \pagestyle{plain}
 \raggedbottom
@@ -930,7 +930,7 @@ budget is exhausted, or the timeout is reached.
 \label{app:rl-config}
 
 \paragraph{Training setup}
-We benchmark vanilla GRPO against CC-GRPO using Qwen2.5-Coder-7B-Instruct as the shared trainable program generator. During training, the agent interacts with privileged task APIs to verify execution status and facilitate controller intervention, whereas evaluation strictly relies on non-privileged perceptual APIs operating without runtime assistance. All experiments are conducted on a single NVIDIA A800 80GB GPU using the VeRL framework \cite{sheng2024hybridflow}. The detailed sampling hyperparameters and task-specific configurations are summarized in Table~\ref{tab:rl-config}.
+We benchmark vanilla GRPO against CC-GRPO using Qwen2.5-Coder-7B-Instruct as the shared trainable program generator. During training, the agent interacts with privileged task APIs to verify execution status and facilitate controller intervention, whereas evaluation strictly relies on non-privileged perceptual APIs operating without runtime assistance. All experiments are conducted on a single NVIDIA A800 80GB GPU using the VeRL framework. The detailed sampling hyperparameters and task-specific configurations are summarized in Table~\ref{tab:rl-config}.
 
 \clearpage
 \begin{table}[H]
@@ -1017,7 +1017,7 @@ For a guided candidate, the rollout policy samples $\hat{P}$ conditioned
 on the task, the failed program, and the controller's repair trace.
 During optimization, we score the selected tokens under the task prompt
 alone, using $p_{i,t}=\pi_\theta(y_{i,t}\mid x,y_{i,<t})$.
-Guided candidates are synthesized by incorporating critique feedback and interactive repair trajectories. However, their policy likelihoods are evaluated strictly under the original task prompt $x$ to reflect the autonomous deployment distribution. Following the Critique-GRPO formulation~\cite{zhang2025critique}, we shape the loss for guided tokens as
+Guided candidates are synthesized by incorporating critique feedback and interactive repair trajectories. However, their policy likelihoods are evaluated strictly under the original task prompt $x$ to reflect the autonomous deployment distribution. Following the Critique-GRPO formulation, we shape the loss for guided tokens as
 \begin{equation}
     \ell^{\mathrm{guide}}_{i,t}
     =
@@ -1058,6 +1058,4 @@ We train policies for Cube Stack and Spill Wipe across two and three sequential 
 
 During evaluation, each trained checkpoint generates four autonomous programs across 20 unseen evaluation scenes, yielding 80 total program executions under the decoding parameters in Table~\ref{tab:rl-config}. Each program is executed exactly once without critique feedback or controller intervention, utilizing matched scene seeds, generation seeds, and initial physical state configurations. The reported success rates represent the unweighted arithmetic mean over all 80 executions rather than a best-of-four selection or an evaluation across 80 distinct scene seeds.
 
-\bibliographystyle{IEEEtran}
-\bibliography{references}
 \end{document}

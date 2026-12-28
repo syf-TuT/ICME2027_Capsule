@@ -15,11 +15,11 @@
 
 ## Overleaf
 
-上传 `overleaf-source.zip` 新建项目，选择 pdfLaTeX 和近期 TeX Live 版本。将主文档设为 `main.tex` 编译主稿，切换到 `supplementary.tex` 编译补充材料。两个入口共用 `common.tex`、`references.bib`、`figures/` 以及模板类和样式文件。无需 ICLR 工程。
+上传 `overleaf-source.zip` 新建项目，选择 pdfLaTeX 和近期 TeX Live 版本。将主文档设为 `main.tex` 编译主稿，切换到 `supplementary.tex` 编译补充材料。仅主稿使用 `references.bib`。两个入口共用 `common.tex`、`figures/` 以及模板类和样式文件。无需 ICLR 工程。
 
 ## 本地编译
 
-本次使用 TeX Live 2026 的 pdfLaTeX 和 BibTeX 在独立目录编译。已安装完整 TeX Live 的环境可在工程根目录运行以下命令。
+本次使用 Tectonic 在独立目录编译。已安装完整 TeX Live 的环境可在工程根目录运行以下命令。
 
 ```sh
 pdflatex -halt-on-error main.tex
@@ -29,7 +29,6 @@ pdflatex -halt-on-error main.tex
 pdflatex -halt-on-error main.tex
 
 pdflatex -halt-on-error supplementary.tex
-bibtex supplementary
 pdflatex -halt-on-error supplementary.tex
 pdflatex -halt-on-error supplementary.tex
 ```
