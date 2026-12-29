@@ -98,6 +98,16 @@ program. Each execution group $g_j$ corresponds strictly to a contiguous slice o
 \subsection{Capsule Runtime Execution}
 \label{sec:runtime}
 
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/capsule_recovery.pdf}
+  \caption{\textbf{Effect-aware repair in a \emph{Cube Stack} rollout.}
+  Compared to rollout-level feedback, \capsule{} localizes failures to effect-bounded groups (G1--G9).
+  (a)~Before G6 issues a physical action, \texttt{patch\_group} fixes the read-only array in place without repeating the grasp.
+  (b)~Once G9 releases the cube and alters the scene, \texttt{append\_recovery} appends continuation groups (e.g., G14) to re-observe, regrasp, and recompute placement height.}
+  \label{fig:capsule-recovery}
+\end{figure}
+
 \capsule{} executes the groups defined in Section \ref{sec:execution_groups} within a persistent runtime that preserves program state across group boundaries. The generated code retains direct access to the benchmark primitives, such as \texttt{get\_object\_pose}, \texttt{goto\_pose}, and \texttt{open\_gripper}. This design preserves the native API surface provided by each benchmark, supporting both non-privileged perception in Robosuite and state-based primitives in LIBERO.
 
 \noindent
@@ -118,6 +128,7 @@ At each execution step, the runtime exposes six discrete control operations to t
 \noindent
 \textbf{Interactive Control and Safe Recovery.}
 At each execution step, the controller receives the currently active code group, the execution status, and source-grounded feedback. When further diagnosis is required, it may invoke the inspection primitives \texttt{inspect\_trace} and \texttt{inspect\_variables} to examine execution errors, API outcomes, and intermediate values. Based on this evidence, the controller determines whether to continue execution or to propose a code modification. To prevent unsafe replay of physical actions, the runtime checks whether any effectful API invocation has been recorded for the target group. In-place modification via \texttt{patch\_group} is restricted to groups that have not executed primitives in $\mathcal{A}_{\mathrm{eff}}$. Once a group produces physical effects, subsequent corrections must be performed by invoking \texttt{append\_recovery} with new code blocks conditioned on updated sensory feedback. Appending recovery code registers the new logic into $P_t$ for explicit scheduling in subsequent steps.
+See Figure~\ref{fig:capsule-recovery} and Supplementary Section~1.1.
 
 \noindent
 \textbf{Primitive Tracing and Source-Bound Feedback.}
@@ -254,8 +265,6 @@ substantially beyond either alone, particularly when execution must
 continue from a physical state already altered by earlier actions.
 Detailed per-task results are provided in Supplementary Tables~S2 and~S4.
 
-A representative \emph{Cube Stack} execution trace in the supplementary case study (Section~1.1) further illustrates how local patching and forward recovery complement each other within a single rollout.
-
 \subsection{Capsule-Critique-GRPO}
 
 \begin{table}[t]
@@ -305,17 +314,11 @@ GRPO + BC
     \label{fig:stack_real}
 \end{figure}
 
-Despite the overall effectiveness of runtime control, Supplementary Table~S5 reveals that \capsule{} does not consistently benefit smaller-scale models. On \emph{Cube Stack}, success rates drop from 10\% to 5\% for Qwen2.5-Coder-7B, from 30\% to 10\% for Qwen3-8B, and from 25\% to 10\% for Qwen3-30B-A3B. On \emph{Spill Wipe}, runtime control improves Qwen2.5-Coder-7B but degrades performance on the other two models. These observations suggest that runtime control alone may induce performance regressions on smaller-scale models, motivating us to investigate whether the same execution feedback could instead serve as a useful training signal during post-training.
+Despite the overall effectiveness of runtime control, Supplementary Table~S5 reveals that \capsule{} does not consistently benefit smaller-scale models. On \emph{Cube Stack}, success rates drop from 10\% to 5\% for Qwen2.5-Coder-7B, from 30\% to 10\% for Qwen3-8B, and from 25\% to 10\% for Qwen3-30B-A3B. On \emph{Spill Wipe}, runtime control improves Qwen2.5-Coder-7B but degrades performance on the other two models.
 
-To test this hypothesis, we select \emph{Cube Stack} and \emph{Spill Wipe} as representative tasks, as they capture distinct manipulation challenges (object stacking versus surface wiping) and exhibit pronounced smaller-scale model regressions. We investigate whether \capsule{} critique can guide verified program revisions to improve standalone policy generation via reinforcement learning. Specifically, we benchmark the base Qwen2.5-Coder-7B model against vanilla GRPO and our CC-GRPO. During \textsc{CC-GRPO} training, the Qwen rollout policy samples an
-initial program $P_0$. If $P_0$ is selected for repair, a frozen
-controller proposes patches based on execution feedback. \capsule{}
-applies these patches to $P_0$ to obtain $P_T$ and replays $P_T$ from
-the initial environment state $s_0$. If this replay succeeds, the same
-Qwen policy receives $P_0$ and the full repair trace, including the
-source of $P_T$, and generates a complete program $\hat{P}$.
-We then reset the environment to $s_0$ and independently replay
-$\hat{P}$. The first actor-generated $\hat{P}$ that passes this second
+For post-training with execution feedback, we select \emph{Cube Stack} and \emph{Spill Wipe} because they capture distinct manipulation challenges (object stacking versus surface wiping) and exhibit pronounced smaller-scale model regressions. We benchmark the base Qwen2.5-Coder-7B model against vanilla GRPO, GRPO~+~BC, and our CC-GRPO.
+For \textsc{CC-GRPO} (Section~\ref{sec:cc_grpo}), we independently replay $P_T$ and, if it succeeds, $\hat{P}$, each from $s_0$.
+The first actor-generated $\hat{P}$ that passes this second
 replay enters the training group as its eighth candidate.
 
 All models are evaluated without runtime assistance to isolate the gains in standalone code generation. Detailed training configurations, candidate verification, and evaluation protocols are provided in Supplementary Section~3.3.
